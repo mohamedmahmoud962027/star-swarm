@@ -95,10 +95,74 @@
 </style>
 </head>
 <body>
+<style>
+    /* Pause control. Its own style block so the <head> above stays byte-identical:
+       the apple-touch-icon and manifest links are what make the home-screen app work. */
+
+    #pause {
+        position: fixed;
+        top: calc(env(safe-area-inset-top, 0px) + 10px);
+        right: calc(env(safe-area-inset-right, 0px) + 10px);
+        width: 46px;
+        height: 46px;
+        padding: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid rgba(245, 245, 247, 0.22);
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.55);
+        color: rgba(245, 245, 247, 0.72);
+        -webkit-appearance: none;
+        appearance: none;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+        visibility: hidden;
+        z-index: 3;
+    }
+
+    #pause.on {
+        visibility: visible;
+    }
+
+    #pause svg {
+        display: block;
+        width: 18px;
+        height: 18px;
+        fill: currentColor;
+    }
+
+    #pause .glyph-play {
+        display: none;
+    }
+
+    #pause.paused .glyph-pause {
+        display: none;
+    }
+
+    #pause.paused .glyph-play {
+        display: block;
+    }
+
+    #pause:active {
+        color: #f5f5f7;
+        border-color: rgba(245, 245, 247, 0.45);
+        background: rgba(0, 0, 0, 0.72);
+    }
+</style>
 <div id="stage">
     <canvas id="board" aria-label="Star Swarm game board. Drag anywhere to fly; the ship fires on its own."></canvas>
 </div>
 <button id="sound" type="button" aria-label="Sound on" aria-pressed="true">&#9834;</button>
+<button id="pause" type="button" aria-label="Pause" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <g class="glyph-pause">
+            <rect x="6.5" y="4.5" width="4" height="15" rx="1.4"></rect>
+            <rect x="13.5" y="4.5" width="4" height="15" rx="1.4"></rect>
+        </g>
+        <path class="glyph-play" d="M8.5 4.8 19 12 8.5 19.2Z"></path>
+    </svg>
+</button>
 <script>
 // Star Swarm - a small Galaga-style arcade shooter.
 // Dependency-free canvas game. Draws in a fixed 360 x 640 logical space.
@@ -294,6 +358,7 @@ function createStarSwarm(canvas, options) {
     var lastFrame = 0;
     var raf = 0;
     var message = null;
+    var hudInset = 0;
 
     function emit() {
         for (var i = 0; i < listeners.length; i++) listeners[i](state);
@@ -435,9 +500,29 @@ function createStarSwarm(canvas, options) {
         message = { text: 'WAVE 1', sub: '', until: t + 1.2 };
     }
 
+    function nowMs() {
+        return window.performance && window.performance.now ? window.performance.now() : Date.now();
+    }
+
+    // The tap that pauses must never also be the tap that resumes.
+    var resumeGuard = 0;
+
+    function pause() {
+        if (state !== 'playing') return;
+        setState('paused');
+        resumeGuard = nowMs() + 350;
+    }
+
+    function resume() {
+        if (state !== 'paused') return;
+        if (nowMs() < resumeGuard) return;
+        lastFrame = 0;
+        setState('playing');
+    }
+
     function togglePause() {
-        if (state === 'playing') setState('paused');
-        else if (state === 'paused') setState('playing');
+        if (state === 'playing') pause();
+        else if (state === 'paused') resume();
     }
 
     function shoot() {
@@ -552,6 +637,9 @@ function createStarSwarm(canvas, options) {
     }
 
     function update(dt) {
+        // Paused is a full freeze: no clock, no movement, no firing, no scoring.
+        if (state === 'paused') return;
+
         t += dt;
 
         // starfield
@@ -752,8 +840,9 @@ function createStarSwarm(canvas, options) {
         drawTracked(ctx, 'HIGH SCORE', W / 2, 18, 2, 'center', labelFont, COL.red);
         drawTracked(ctx, pad(high), W / 2, 40, 1, 'center', valueFont, COL.white);
 
-        drawTracked(ctx, 'WAVE', W - 16, 18, 2, 'right', labelFont, COL.red);
-        drawTracked(ctx, String(wave).padStart(2, '0'), W - 16, 40, 1, 'right', valueFont, COL.white);
+        var rightEdge = W - 16 - hudInset;
+        drawTracked(ctx, 'WAVE', rightEdge, 18, 2, 'right', labelFont, COL.red);
+        drawTracked(ctx, String(wave).padStart(2, '0'), rightEdge, 40, 1, 'right', valueFont, COL.white);
 
         ctx.fillStyle = '#232329';
         ctx.fillRect(16, HUD_H - 1, W - 32, 1);
@@ -873,7 +962,7 @@ function createStarSwarm(canvas, options) {
         if (ship.alive && state !== 'ready') {
             var blink = ship.invuln > 0 && Math.floor(t * 12) % 2 === 0;
             if (!blink) {
-                var flick = 3 + Math.floor(Math.random() * 3);
+                var flick = 3 + (Math.floor(t * 16) % 3);
                 ctx.fillStyle = '#ff9b3d';
                 ctx.fillRect(Math.round(ship.x - 3), Math.round(ship.y + 8), 2, flick);
                 ctx.fillRect(Math.round(ship.x + 1), Math.round(ship.y + 8), 2, flick);
@@ -984,7 +1073,7 @@ function createStarSwarm(canvas, options) {
     }
 
     function onVisibility() {
-        if (document.hidden && state === 'playing') setState('paused');
+        if (document.hidden) pause();
     }
 
     canvas.addEventListener('pointerdown', onDown);
@@ -1012,7 +1101,12 @@ function createStarSwarm(canvas, options) {
 
     return {
         start: start,
+        pause: pause,
+        resume: resume,
         togglePause: togglePause,
+        setHudRightInset: function (px) {
+            hudInset = clamp(Number(px) || 0, 0, W / 2);
+        },
         restart: function () {
             resetGame();
             setState('playing');
@@ -1105,6 +1199,49 @@ function createStarSwarm(canvas, options) {
             toggle.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
         });
 
+        var pauseBtn = document.getElementById('pause');
+
+        // If the board ever reaches the top-right corner of the screen (a window close to
+        // the board's own 2:3 shape), step the WAVE column left so the button never sits on it.
+        function fitPauseInset() {
+            var board = canvas.getBoundingClientRect();
+            var box = pauseBtn.getBoundingClientRect();
+            if (!board.width || !box.width) {
+                game.setHudRightInset(0);
+                return;
+            }
+            var overlaps =
+                board.left < box.right &&
+                board.right > box.left &&
+                board.top < box.bottom &&
+                board.bottom > box.top;
+            if (!overlaps) {
+                game.setHudRightInset(0);
+                return;
+            }
+            var leftEdge = ((box.left - board.left) / board.width) * W;
+            game.setHudRightInset(W - 16 - (leftEdge - 8));
+        }
+
+        game.onStateChange(function (next) {
+            var live = next === 'playing' || next === 'paused';
+            pauseBtn.classList.toggle('on', live);
+            pauseBtn.classList.toggle('paused', next === 'paused');
+            pauseBtn.setAttribute('aria-label', next === 'paused' ? 'Resume' : 'Pause');
+            pauseBtn.setAttribute('aria-pressed', next === 'paused' ? 'true' : 'false');
+            fitPauseInset();
+        });
+
+        pauseBtn.addEventListener('click', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            game.togglePause();
+            fitPauseInset();
+        });
+
+        window.addEventListener('resize', fitPauseInset);
+        fitPauseInset();
+
         // No double-tap zoom, no pinch zoom of the page itself.
         document.addEventListener('gesturestart', function (event) {
             event.preventDefault();
@@ -1118,7 +1255,10 @@ function createStarSwarm(canvas, options) {
             window.dispatchEvent(new Event('resize'));
         };
         window.addEventListener('orientationchange', function () {
-            window.setTimeout(refit, 150);
+            window.setTimeout(function () {
+                refit();
+                fitPauseInset();
+            }, 150);
         });
         if (window.visualViewport) window.visualViewport.addEventListener('resize', refit);
     })();
